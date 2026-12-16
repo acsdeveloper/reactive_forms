@@ -1609,11 +1609,13 @@ class _DynamicFormState extends State<DynamicForm>
                 final FormControl<List<String>> control =
                     controller.form.control(field['name']) as FormControl<List<String>>;
                 (control.value ?? <String>[]).map((e) => e.toString()).toList(growable: true);
-                final Color selBg = widget.chipSelectedColor ?? Colors.black;
+                // Without an explicit chip colour, a selected chip uses the app's
+                // primaryColor (apps pass their theme colour there), not black.
+                final Color selBg = widget.chipSelectedColor ?? widget.primaryColor;
                 final Color unselBg = widget.chipUnselectedColor ?? Colors.grey.shade200;
 
                 final TextStyle selTextStyle =
-                    widget.chipSelectedTextStyle ?? const TextStyle(color: Colors.white);
+                    widget.chipSelectedTextStyle ?? TextStyle(color: widget.buttonTextColor);
 
                 final TextStyle unselTextStyle =
                     widget.chipUnselectedTextStyle ?? const TextStyle(color: Colors.black);
