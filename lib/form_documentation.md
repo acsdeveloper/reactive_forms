@@ -28,8 +28,10 @@ Each question in the form is represented as a JSON object with various propertie
 | `hasAttachments` | Boolean | Whether file attachments are allowed |
 | `hasComments` | Boolean | Whether comments are allowed |
 | `requireCommentsOn` | Array | Answers for which the comment box is shown and the comment is **mandatory** |
-| `optionalCommentsOn` | Array | Answers for which the comment box is shown but the comment is **optional** (no `*`, empty comment does not block). If an answer is in both `requireCommentsOn` and `optionalCommentsOn`, mandatory wins. When `optionalCommentsOn` is set, only the listed/required answers get a comment box. |
+| `optionalCommentsOn` | Array | Answers for which the comment box is shown but the comment is **optional** (no `*`, empty comment does not block). If an answer is in both `requireCommentsOn` and `optionalCommentsOn`, mandatory wins. For radio questions, when `optionalCommentsOn` is set only the listed/required answers get a comment box; other question types always show the box (see below). |
 | `disableCommentsOn` | Array | Answers for which the comment box is hidden (takes priority over the other lists) |
+
+Showing and hiding the comment box by answer (`requireCommentsOn`, `optionalCommentsOn`, `disableCommentsOn`) applies to **radio** questions only. Dropdown, text, number, temp and file questions show the comment box whenever `hasComments` is true; for them the comment is mandatory unless the answer is in `optionalCommentsOn` (and not in `requireCommentsOn`). A comment typed into a visible box is always submitted; only the comment of a hidden radio comment box is dropped.
 | `min` / `max` | Number | For number inputs: minimum and maximum values |
 
 ## Conditional Logic with showWhen

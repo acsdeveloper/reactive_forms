@@ -41,6 +41,10 @@ class DynamicFormController extends ChangeNotifier {
   /// Submitted answers are stored as text (`"[Sit, Down]"`), so a saved value
   /// can be a List, a JSON array string, or that bracketed text. Only values
   /// that are options of the question are kept. (Ported from f996b29.)
+  ///
+  /// Known limitation: the bracketed text form is split on `,`, so an option
+  /// whose text contains a comma (e.g. "Sit, then stay") cannot be restored
+  /// from it and comes back unselected. A List or JSON array is not affected.
   List<String> _parseInitialToList(dynamic initial, dynamic options) {
     if (initial == null) return <String>[];
     final List<dynamic>? opts = options is List ? options : null;
@@ -255,7 +259,7 @@ class DynamicFormController extends ChangeNotifier {
 
     _addControlsForFields(formJson);
     form = FormGroup(controls);
-    _wireOptionalCommentValidation();
+    _wireOptionalCommentValidation(formJson);
   }
 
   List<Validator> _getValidators(
@@ -737,9 +741,11 @@ class DynamicFormController extends ChangeNotifier {
         final commentControl = form.control(commentControlName);
 
         commentControl.markAsTouched();
+        // Re-validate first: the answer listener may be gone if the answer
+        // control was replaced, and the comment rule depends on the answer.
+        commentControl.updateValueAndValidity();
 
-        final showComment =
-            shouldShowCommentsBasedOnFieldValue(field, currentControl.value);
+        final showComment = commentVisibleFor(field, currentControl.value);
         if (showComment && !commentControl.valid) {
           AppSnackBar(context)
               .showErrorSnackBar(StringConstants.commentsAreRequired);
@@ -900,18 +906,21 @@ class DynamicFormController extends ChangeNotifier {
   bool hasOptionalCommentsConfig(dynamic field) =>
       _commentAnswerList(field['optionalCommentsOn']).isNotEmpty;
 
-  final List<MapEntry<String, dynamic>> _pendingOptionalComments = [];
-  final List<StreamSubscription<dynamic>> _optionalCommentSubs = [];
+  /// Answer control name -> question, for questions with optionalCommentsOn.
+  final Map<String, dynamic> _optionalCommentFields = {};
+
+  /// Answer control name -> the answer control the listener is attached to.
+  final Map<String, AbstractControl<dynamic>> _optionalCommentWiredControls = {};
+  final Map<String, StreamSubscription<dynamic>> _optionalCommentSubs = {};
 
   /// Validators for a comment control. Mandatory by default (unchanged
   /// behaviour); when the question has optionalCommentsOn, the comment is only
   /// required if the current answer is not an optional one.
   List<Validator<dynamic>> _commentValidators(dynamic field, dynamic answerName) {
-    if (_commentAnswerList(field['optionalCommentsOn']).isEmpty) {
+    if (!hasOptionalCommentsConfig(field)) {
       return [Validators.required];
     }
     final name = answerName.toString();
-    _pendingOptionalComments.add(MapEntry(name, field));
     return [
       Validators.delegate((control) {
         final parent = control.parent;
@@ -926,23 +935,85 @@ class DynamicFormController extends ChangeNotifier {
   }
 
   /// Re-runs the comment validator whenever the answer changes, so the
-  /// comment's valid state follows the selected answer.
-  void _wireOptionalCommentValidation() {
-    for (final entry in _pendingOptionalComments) {
-      final commentName = '${entry.key}_comment';
-      if (!form.contains(entry.key) || !form.contains(commentName)) continue;
-      final comment = form.control(commentName);
-      comment.updateValueAndValidity();
-      _optionalCommentSubs.add(form
-          .control(entry.key)
-          .valueChanges
-          .listen((_) => comment.updateValueAndValidity()));
+  /// comment's valid state follows the selected answer. [fields] are the
+  /// questions whose controls were just created (formJson, or the fields passed
+  /// to addFormControls).
+  void _wireOptionalCommentValidation(Iterable<Map<String, dynamic>> fields) {
+    for (final field in fields) {
+      if (field['hasComments'] != true || !hasOptionalCommentsConfig(field)) {
+        continue;
+      }
+      final name = field['name']?.toString();
+      if (name == null || name.isEmpty) continue;
+      _optionalCommentFields[name] = field;
+      _wireOptionalComment(name);
     }
-    _pendingOptionalComments.clear();
   }
 
-  /// Comment text to submit for a control. A comment that is currently hidden
-  /// is dropped so stale text typed for a previous answer is not submitted.
+  /// Attaches the listener to the current answer control for [name]. Does
+  /// nothing if it is already attached to that control instance.
+  void _wireOptionalComment(String name) {
+    final commentName = '${name}_comment';
+    if (!form.contains(name) || !form.contains(commentName)) return;
+    final answer = form.control(name);
+    if (identical(_optionalCommentWiredControls[name], answer)) return;
+    _optionalCommentSubs.remove(name)?.cancel();
+    _optionalCommentWiredControls[name] = answer;
+    _optionalCommentSubs[name] = answer.valueChanges.listen((_) {
+      if (form.contains(commentName)) {
+        form.control(commentName).updateValueAndValidity();
+      }
+    });
+    form.control(commentName).updateValueAndValidity();
+  }
+
+  /// Re-attaches the optional-comment listeners after answer controls were
+  /// replaced (for example by DynamicForm when it fixes up validators after a
+  /// question set is duplicated).
+  void refreshOptionalCommentWiring() {
+    for (final name in _optionalCommentFields.keys.toList()) {
+      _wireOptionalComment(name);
+    }
+  }
+
+  void _unwireOptionalComment(String name) {
+    _optionalCommentSubs.remove(name)?.cancel();
+    _optionalCommentWiredControls.remove(name);
+    _optionalCommentFields.remove(name);
+  }
+
+  /// Whether the comment box of [field] is on screen for the answer [value].
+  ///
+  /// Only the radio widget (types `radio` / `option`) hides its comment box
+  /// depending on the answer, using [shouldShowCommentsBasedOnFieldValue].
+  /// Dropdown, text, number, temp and file questions show the box whenever
+  /// `hasComments` is true, so their comments always count. A composite type
+  /// such as `"radio, file"` shows a box as soon as one part is not a radio.
+  ///
+  /// Multiselect questions have no comment box in this version; they keep the
+  /// rule they had before ([shouldShowCommentsBasedOnFieldValue]) so Submit
+  /// is not newly blocked by a comment the user cannot see.
+  ///
+  /// Use this wherever a hidden comment is skipped or dropped (output,
+  /// validation, red border) so those rules match what the user sees.
+  bool commentVisibleFor(dynamic field, dynamic value) {
+    if (field == null || field['hasComments'] != true) return false;
+    final parts = (field['type'] ?? '')
+        .toString()
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final dependsOnAnswer = parts.isNotEmpty &&
+        parts.every((p) => p == 'radio' || p == 'option' || p == 'multiselect');
+    if (!dependsOnAnswer) return true;
+    return shouldShowCommentsBasedOnFieldValue(field, value);
+  }
+
+  /// Comment text to submit for a control. A comment whose box is hidden for
+  /// the current answer (radio questions only, see [commentVisibleFor]) is
+  /// dropped so stale text typed for a previous answer is not submitted. A
+  /// comment in a box that is on screen is always kept.
   String _commentForOutput(
       Map<String, dynamic> formValue, String controlName, String originalName) {
     final comment = formValue['${controlName}_comment']?.toString() ?? '';
@@ -952,7 +1023,7 @@ class DynamicFormController extends ChangeNotifier {
       orElse: () => <String, dynamic>{},
     );
     if (field['hasComments'] == true &&
-        !shouldShowCommentsBasedOnFieldValue(field, formValue[controlName])) {
+        !commentVisibleFor(field, formValue[controlName])) {
       return '';
     }
     return comment;
@@ -1447,7 +1518,12 @@ class DynamicFormController extends ChangeNotifier {
           List<String> initialValue = [];
           if (initial != null) {
             initialValue = _parseInitialToList(initial, f['options']);
-          } else if (f['defaultValue'] != null && f['defaultValue'] is List) {
+          }
+          // A saved answer that parses to nothing ("", "[]") counts as no
+          // answer, so the question's defaultValue still applies.
+          if (initialValue.isEmpty &&
+              f['defaultValue'] != null &&
+              f['defaultValue'] is List) {
             initialValue = (f['defaultValue'] as List)
                 .map((item) => item.toString())
                 .toList();
@@ -1538,7 +1614,7 @@ class DynamicFormController extends ChangeNotifier {
 
     _addControls(newFields);
     form.addAll(newControls);
-    _wireOptionalCommentValidation();
+    _wireOptionalCommentValidation(newFields);
     if (kDebugMode) {
       print("=== Form Controls After Adding ===");
       newControls.forEach((key, control) {
@@ -1570,6 +1646,8 @@ class DynamicFormController extends ChangeNotifier {
 
       // Remove any uploaded files
       uploadedFiles.remove(n);
+
+      _unwireOptionalComment(n);
     }
     notifyListeners();
   }
@@ -1577,10 +1655,12 @@ class DynamicFormController extends ChangeNotifier {
   @override
   void dispose() {
     super.dispose();
-    for (final sub in _optionalCommentSubs) {
+    for (final sub in _optionalCommentSubs.values) {
       sub.cancel();
     }
     _optionalCommentSubs.clear();
+    _optionalCommentWiredControls.clear();
+    _optionalCommentFields.clear();
     form.dispose();
     if (kDebugMode) {
       print('DynamicFormController disposed');
@@ -2003,10 +2083,12 @@ class DynamicFormController extends ChangeNotifier {
           form.contains(actualFieldControlName)) {
         final fieldControl = form.control(actualFieldControlName);
         final commentControl = form.control(actualCommentControlName);
-        final show =
-            shouldShowCommentsBasedOnFieldValue(field, fieldControl.value);
+        final show = commentVisibleFor(field, fieldControl.value);
         if (show) {
           commentControl.markAsTouched();
+          // Re-validate first so an optional/mandatory switch of the answer
+          // is picked up even if the answer control was replaced.
+          commentControl.updateValueAndValidity();
           if (!commentControl.valid) return false;
         }
       }

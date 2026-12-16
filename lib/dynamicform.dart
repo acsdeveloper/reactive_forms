@@ -4014,13 +4014,17 @@ class _DynamicFormState extends State<DynamicForm>
         if (!hasFiles) return true;
       }
 
-      // Check required comments
-      if (field['hasComments'] == true && field['requireCommentsOn']?.contains('Yes') == true) {
+      // Check required comments. Only a comment box that is on screen for the
+      // current answer counts (the same rule Submit uses), so a question like
+      // "Anything unusual? If so, please specify." answered "No" is not
+      // flagged red for a comment it does not ask for.
+      if (field['hasComments'] == true) {
         final commentFieldName = '${fieldName}_comment';
         final fieldValue = controller.form.contains(fieldName)
             ? controller.form.control(fieldName).value
             : null;
         if (controller.form.contains(commentFieldName) &&
+            controller.commentVisibleFor(field, fieldValue) &&
             !controller.isCommentOptionalForValue(field, fieldValue)) {
           final commentControl = controller.form.control(commentFieldName);
           final commentValue = commentControl.value;
@@ -4274,9 +4278,12 @@ class _DynamicFormState extends State<DynamicForm>
             commentControl
                 .markAsTouched(); // Mark the control as touched for validation
 
-            // Determine if comments should be shown/required based on the main field value
-            bool showComments = controller.shouldShowCommentsBasedOnFieldValue(
-                field, fieldControl.value);
+            // Determine if the comment box is on screen for the main field value
+            bool showComments =
+                controller.commentVisibleFor(field, fieldControl.value);
+            // Re-validate first so the optional/mandatory rule follows the
+            // current answer even if the answer control was replaced.
+            commentControl.updateValueAndValidity();
 
             // Validation logic based on the showComments flag
             if (showComments && !commentControl.valid) {
@@ -4388,8 +4395,9 @@ class _DynamicFormState extends State<DynamicForm>
           commentControl.markAsTouched();
 
           final showDuplicateComment = controller.form.contains(fieldName) &&
-              controller.shouldShowCommentsBasedOnFieldValue(
+              controller.commentVisibleFor(
                   field, controller.form.control(fieldName).value);
+          commentControl.updateValueAndValidity();
           if (showDuplicateComment && !commentControl.valid) {
             if (kDebugMode) {
               print("Comment for duplicate field $fieldName validation failed");
@@ -5611,6 +5619,10 @@ class _DynamicFormState extends State<DynamicForm>
         print("Error ensuring form controls validation: $e");
       }
     }
+
+    // Answer controls may have been replaced above; re-attach the listeners
+    // that keep optional-comment validity in step with the answer.
+    controller.refreshOptionalCommentWiring();
 
     if (kDebugMode) {
       print("=== Form control validation check complete ===");
