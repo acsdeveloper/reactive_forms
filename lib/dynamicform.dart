@@ -4014,13 +4014,17 @@ class _DynamicFormState extends State<DynamicForm>
         if (!hasFiles) return true;
       }
 
-      // Check required comments
-      if (field['hasComments'] == true && field['requireCommentsOn']?.contains('Yes') == true) {
+      // Check required comments. Only a comment box that is on screen for the
+      // current answer counts (the same rule Submit uses), so a question like
+      // "Anything unusual? If so, please specify." answered "No" is not
+      // flagged red for a comment it does not ask for.
+      if (field['hasComments'] == true) {
         final commentFieldName = '${fieldName}_comment';
         final fieldValue = controller.form.contains(fieldName)
             ? controller.form.control(fieldName).value
             : null;
         if (controller.form.contains(commentFieldName) &&
+            controller.shouldShowCommentsBasedOnFieldValue(field, fieldValue) &&
             !controller.isCommentOptionalForValue(field, fieldValue)) {
           final commentControl = controller.form.control(commentFieldName);
           final commentValue = commentControl.value;
