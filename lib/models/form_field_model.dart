@@ -18,7 +18,7 @@ class FormFieldModel {
   final dynamic showAttachmentsOn;
   final dynamic disableAttachmentsOn;
   final bool? hasComments;
-  final String? requireCommentsOn;
+  final List<String>? requireCommentsOn;
   final Map<String, dynamic>? branching;
   final int? min;
   final int? max;
@@ -73,6 +73,17 @@ class FormFieldModel {
         return null;
       }
 
+      // Answer lists such as requireCommentsOn: a List, or a comma-separated
+      // String from the sheet. Blank entries are dropped.
+      List<String>? parseAnswerList(dynamic value) {
+        if (value == null) return null;
+        final items = value is List ? value : value.toString().split(',');
+        return items
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+      }
+
       // Handle legacy properties
       dynamic requireAttachmentsOnValue = json['requireAttachmentsOn'];
 
@@ -101,7 +112,7 @@ class FormFieldModel {
         showAttachmentsOn: json['showAttachmentsOn'],
         disableAttachmentsOn: json['disableAttachmentsOn'],
         hasComments: parseBooleanField(json['hasComments']),
-        requireCommentsOn: json['requireCommentsOn']?.toString(),
+        requireCommentsOn: parseAnswerList(json['requireCommentsOn']),
         branching: json['branching'] as Map<String, dynamic>?,
         min: json['min'] != null ? int.tryParse(json['min'].toString()) : null,
         max: json['max'] != null ? int.tryParse(json['max'].toString()) : null,
