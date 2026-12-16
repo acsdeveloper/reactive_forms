@@ -73,4 +73,15 @@ void main() {
     final field = _radio({'requireCommentsOn': ['No']});
     expect(await _redAfterSubmit(tester, field, 'No'), isTrue);
   });
+
+  // A dropdown shows its (starred) comment box for every answer, so an empty
+  // comment is flagged whatever the answer is.
+  testWidgets('a dropdown with an empty visible comment is red',
+      (tester) async {
+    final field = _radio({
+      'type': 'dropdown',
+      'requireCommentsOn': ['No'],
+    });
+    expect(await _redAfterSubmit(tester, field, 'Yes'), isTrue);
+  });
 }
